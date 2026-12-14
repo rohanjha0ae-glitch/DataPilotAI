@@ -28,9 +28,12 @@ def run_query(df: pd.DataFrame, query: str) -> pd.DataFrame:
             raise ValueError("Only SELECT queries are allowed.")
 
         # Limit the amount of data returned to the application.
+        # Add a newline before ')' so trailing '--' comments do not break wrapping.
+        clean_query = query.rstrip().rstrip(";")
         safe_query = f"""
             SELECT *
-            FROM ({query.rstrip().rstrip(';')}) AS query_result
+            FROM ({clean_query}
+            ) AS query_result
             LIMIT 1000
         """
 

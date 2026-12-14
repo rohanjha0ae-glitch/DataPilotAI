@@ -1,21 +1,19 @@
 
-import os
 import json
 import re
 from difflib import SequenceMatcher
 
 import pandas as pd
-from dotenv import load_dotenv
 from google import genai
 from pydantic import ValidationError
 
-from src.answer_verifier import (
-    verify_dataset_statistics,
-    verify_generated_answer
+from src.ai_engine import (
+    _build_dataset_context,
+    _generate_with_retry,
+    _get_gemini_config,
 )
-from src.schemas import TrainingDataset
-
-load_dotenv()
+from src.answer_verifier import verify_generated_answer
+from src.schemas import TrainingDataset, TrainingExample
 
 
 def normalize_question(question: str) -> str:
@@ -54,57 +52,98 @@ def check_duplicate_questions(dataset: TrainingDataset) -> None:
                 )
 
 
-def generate_training_data(
-    df: pd.DataFrame,
-    profile: dict,
-    num_examples: int = 5
-) -> TrainingDataset:
-    """Generate structured training examples using Gemini."""
-
-    if not 1 <= num_examples <= 20:
-        raise ValueError(
-            "num_examples must be between 1 and 20."
-        )
-
-    if df.empty:
-        raise ValueError("Cannot generate data from an empty dataset.")
-    
-    verification = verify_dataset_statistics(df, profile)
-
-    if not verification["verified"]:
-        raise ValueError(
-            "Dataset profile verification failed. "
-            f"Mismatches: {verification['mismatches']}"
-        )
-    api_key = os.getenv("GEMINI_API_KEY")
-    model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
-
-    if not api_key:
-        raise ValueError("GEMINI_API_KEY is missing from .env")
-
-    client = genai.Client(api_key=api_key)
-
-    sample_rows = json.loads(
-        df.head(5).to_json(
-            orient="records",
-            date_format="iso"
-        )
+def _strip_markdown_fences(raw_text: str) -> str:
+    """Remove optional ```json ... ``` wrappers around model JSON output."""
+    cleaned = raw_text.strip()
+    fence_match = re.match(
+        r"^```(?:json)?\s*\n?(.*?)\n?```$",
+        cleaned,
+        flags=re.DOTALL | re.IGNORECASE,
     )
+    if fence_match:
+        return fence_match.group(1).strip()
+    return cleaned
 
-    dataset_context = {
-    "verified_statistics": verification["actual_statistics"],
-    "columns": df.columns.astype(str).tolist(),
-    "sample_rows": sample_rows,
-    "sample_rows_note": (
-        "These are only the first five rows, "
-        "not the complete dataset."
-    )
-}
 
-    prompt = f"""
+def parse_and_filter_examples(raw_text: str) -> list[TrainingExample]:
+    """Parse JSON response and validate each example individually."""
+    cleaned = _strip_markdown_fences(raw_text)
+    try:
+        raw_data = json.loads(cleaned)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Gemini returned malformed JSON: {exc}") from exc
+
+    if isinstance(raw_data, dict) and isinstance(raw_data.get("examples"), list):
+        raw_items = raw_data["examples"]
+    elif isinstance(raw_data, list):
+        raw_items = raw_data
+    else:
+        raise ValueError(
+            "Gemini returned data that failed schema validation: "
+            "expected a JSON object with an 'examples' list."
+        )
+
+    valid_examples: list[TrainingExample] = []
+    validation_errors: list[str] = []
+
+    for item in raw_items:
+        try:
+            valid_examples.append(TrainingExample.model_validate(item))
+        except ValidationError as exc:
+            validation_errors.append(str(exc))
+
+    if not valid_examples:
+        detail = validation_errors[0] if validation_errors else "No examples returned."
+        raise ValueError(
+            f"Gemini returned data that failed schema validation: {detail}"
+        )
+
+    return valid_examples
+
+
+def deduplicate_examples(
+    examples: list[TrainingExample],
+    existing_questions: list[str] | None = None,
+    similarity_threshold: float = 0.90,
+) -> list[TrainingExample]:
+    """Filter out exact and near-duplicate questions while preserving order."""
+    seen = [normalize_question(q) for q in (existing_questions or [])]
+    unique_examples: list[TrainingExample] = []
+
+    for example in examples:
+        normalized = normalize_question(example.question)
+        if not normalized:
+            continue
+
+        is_duplicate = any(
+            normalized == prev
+            or SequenceMatcher(None, normalized, prev).ratio() >= similarity_threshold
+            for prev in seen
+        )
+        if not is_duplicate:
+            seen.append(normalized)
+            unique_examples.append(example)
+
+    return unique_examples
+
+
+def _build_generation_prompt(
+    dataset_context: dict,
+    count: int,
+    avoid_questions: list[str] | None = None,
+) -> str:
+    """Construct the dataset-grounded training-data generation prompt."""
+    avoid_section = ""
+    if avoid_questions:
+        avoid_section = (
+            "\nALREADY GENERATED QUESTIONS (DO NOT REPEAT OR PARAPHRASE):\n"
+            f"{json.dumps(avoid_questions, indent=2, default=str)}\n"
+        )
+
+    return f"""
 You are DataPilot AI, a dataset-grounded training-data generator.
 
-Generate exactly {num_examples} distinct training examples.
+Generate exactly {count} distinct training examples.
 
 Each example must contain:
 - question
@@ -167,47 +206,81 @@ SAMPLE_ROWS (FIRST FIVE ONLY):
 
 SAMPLE ROW LIMITATION:
 {dataset_context["sample_rows_note"]}
-"""
-    response = client.models.generate_content(
-        model=model,
-        contents=prompt,
-        config={
-            "temperature": 0.2,
-            "max_output_tokens": 3000,
-            "response_mime_type": "application/json"
-        }
-    )
+{avoid_section}"""
 
-    if not response.text:
-        raise RuntimeError("Gemini returned an empty response.")
 
-    try:
-        raw_data = json.loads(response.text)
-    except json.JSONDecodeError as e:
+def generate_training_data(
+    df: pd.DataFrame,
+    profile: dict,
+    num_examples: int = 5,
+    max_attempts: int = 2,
+) -> TrainingDataset:
+    """Generate structured, validated, deduplicated training examples using Gemini."""
+
+    if not 1 <= num_examples <= 20:
         raise ValueError(
-            f"Gemini returned malformed JSON: {e}"
-        ) from e
-
-    try:
-        validated_data = TrainingDataset.model_validate(raw_data)
-    except ValidationError as e:
-        raise ValueError(
-            f"Gemini returned data that failed schema validation: {e}"
-        ) from e
-
-    if len(validated_data.examples) != num_examples:
-        raise ValueError(
-            f"Expected {num_examples} examples, "
-            f"received {len(validated_data.examples)}."
+            "num_examples must be between 1 and 20."
         )
 
-    check_duplicate_questions(validated_data)
+    if df.empty:
+        raise ValueError("Cannot generate data from an empty dataset.")
+
+    dataset_context = _build_dataset_context(df, profile)
+    api_key, model = _get_gemini_config()
+    client = genai.Client(api_key=api_key)
+
+    collected: list[TrainingExample] = []
+    last_error: Exception | None = None
+
+    for _ in range(max_attempts):
+        needed = num_examples - len(collected)
+        if needed <= 0:
+            break
+
+        prompt = _build_generation_prompt(
+            dataset_context=dataset_context,
+            count=needed,
+            avoid_questions=[ex.question for ex in collected] or None,
+        )
+
+        raw_text = _generate_with_retry(
+            client=client,
+            model=model,
+            prompt=prompt,
+            max_output_tokens=3000,
+            response_mime_type="application/json",
+        )
+
+        try:
+            parsed = parse_and_filter_examples(raw_text)
+        except ValueError as exc:
+            last_error = exc
+            continue
+
+        unique_batch = deduplicate_examples(
+            parsed,
+            existing_questions=[ex.question for ex in collected],
+        )
+        collected.extend(unique_batch)
+
+    if not collected:
+        if last_error is not None:
+            raise last_error
+        raise ValueError("Failed to generate any valid unique training examples.")
+
+    if len(collected) < num_examples:
+        raise ValueError(
+            f"Expected {num_examples} examples, "
+            f"received {len(collected)} valid unique examples."
+        )
+
+    selected = collected[:num_examples]
+    check_duplicate_questions(TrainingDataset(examples=selected))
 
     # Independently verify every generated answer.
     verified_examples = []
 
-    for example in validated_data.examples:
-
+    for example in selected:
         result = verify_generated_answer(
             question=example.question,
             answer=example.answer,
@@ -223,5 +296,4 @@ SAMPLE ROW LIMITATION:
 
         verified_examples.append(updated_example)
 
-    # Return the updated training dataset.
     return TrainingDataset(examples=verified_examples)

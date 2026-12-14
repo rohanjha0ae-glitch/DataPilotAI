@@ -1,291 +1,191 @@
-\# DataPilot AI
+# DataPilot AI
 
+**AI-Powered Data Quality, SQL Exploration & Verified Training Data Assistant**
 
+DataPilot AI is a Python and Streamlit application that profiles uploaded CSV datasets, enables read-only SQL exploration via DuckDB, generates grounded natural-language insights and data-quality recommendations using Google Gemini, validates synthetic training examples with Pydantic, and fact-checks numeric claims against real dataset statistics.
 
-\*\*AI-Powered Data Quality \& Training Data Assistant\*\*
+---
 
+## Features
 
+- **One-Click Sample & CSV Upload:** Upload any CSV file or load the bundled `sample_data/sales.csv` dataset with resilient parsing and empty/malformed CSV handling.
+- **Automated Dataset Profiling:** Computes row/column counts, memory usage, duplicate rows, missing cell counts/percentages, data types, and unique counts (with safe fallbacks for unhashable columns).
+- **Interactive Visualizations (Altair):** Missing-values bar chart, numeric distribution histograms with summary metrics (`Mean`, `Median`, `Min`, `Max`), categorical top-15 value counts, numeric correlation heatmap, and training-verification breakdown.
+- **Read-Only DuckDB SQL Explorer:** Runs single-statement `SELECT` queries in an isolated in-memory DuckDB connection (`enable_external_access = false`, 1,000-row result cap) with preset queries and CSV export.
+- **Grounded AI Analysis & Recommendations:** Uses Google Gemini (`google-genai`) with verified dataset statistics, retry/backoff for `429`/`503` errors, natural-language Q&A, prioritized data-quality recommendations, and statistical fact-checking.
+- **Verified Training Data Generator:** Produces Pydantic-validated (`TrainingDataset` / `TrainingExample`) synthetic Q&A pairs, strips markdown fences, filters invalid items and near-duplicates, verifies answers against actual DataFrame statistics, and exports JSON/CSV.
+- **Downloadable Reports:** Export column quality tables (CSV) or full session reports (Markdown and JSON) including quality flags and AI outputs.
 
-DataPilot AI is a Python-based application that helps users inspect datasets, explore data using SQL, generate AI-powered insights, and create structured training examples with automated validation.
+---
 
+## Architecture
 
+```mermaid
+flowchart TD
+    User["User (Streamlit UI — app.py)"] -->|"Upload CSV or Load Sample"| Loader["src/profiler.py<br/>load_csv_dataframe & profile_dataset"]
+    Loader -->|"DataFrame & Verified Profile"| UI["Dashboard Tabs<br/>Overview, Visualizations, Preview"]
+    Loader -->|"In-Memory Table: dataset"| SQL["src/sql_engine.py<br/>Read-Only DuckDB (SELECT, <=1000 rows)"]
+    Loader -->|"Profile + 5 Sample Rows"| AI["src/ai_engine.py<br/>Gemini Q&A & Quality Recommendations"]
+    Loader -->|"Verified Stats + 5 Sample Rows"| Gen["src/data_generator.py<br/>Synthetic Training Data Generator"]
+    Gen -->|"JSON Parse & Deduplication"| Schema["src/schemas.py<br/>Pydantic Validation"]
+    AI -->|"Answer Fact-Check"| Verifier["src/answer_verifier.py<br/>Verified / Unsupported / Needs Review"]
+    Schema --> Verifier
+    Loader --> Reports["src/report_builder.py<br/>Markdown, JSON & CSV Exports"]
+    AI --> Reports
+```
 
-\## Features
+---
 
-
-
-\- \*\*Dataset Profiling:\*\* Analyze rows, columns, missing values, duplicate rows, data types, and unique values.
-
-\- \*\*SQL Explorer:\*\* Query uploaded datasets using DuckDB.
-
-\- \*\*AI-Powered Analysis:\*\* Ask questions about datasets using Google Gemini.
-
-\- \*\*Training Data Generation:\*\* Generate structured question-answer examples from dataset information.
-
-\- \*\*Schema Validation:\*\* Validate generated examples using Pydantic.
-
-\- \*\*Answer Verification:\*\* Check generated answers against actual dataset statistics and flag unsupported or uncertain claims.
-
-\- \*\*Export:\*\* Download generated training examples in JSON and CSV formats.
-
-
-
-\## Tech Stack
-
-
+## Tech Stack
 
 | Technology | Purpose |
-
 |---|---|
+| Python 3.13 | Core application & testing |
+| Streamlit | Interactive multi-tab dashboard |
+| Altair | Histograms, bar charts & correlation heatmap |
+| Pandas | Dataset loading & statistical profiling |
+| DuckDB | Isolated in-memory SQL querying |
+| Google Gemini API (`google-genai`) | AI analysis, recommendations & training-data generation |
+| Pydantic | Strict schema validation (`extra="forbid"`) |
+| Pytest | Automated unit & edge-case test suite |
 
-| Python | Core development |
+---
 
-| Streamlit | Interactive dashboard |
-
-| Pandas | Data processing |
-
-| DuckDB | SQL querying |
-
-| Google Gemini API | AI-powered analysis and generation |
-
-| Pydantic | Structured output validation |
-
-| Pytest | Automated testing |
-
-
-
-\## Project Structure
-
-
+## Project Structure
 
 ```text
-
 DataPilotAI/
-
 ├── app.py
-
+├── pytest.ini
 ├── requirements.txt
-
 ├── .env.example
-
 ├── .gitignore
-
 ├── README.md
-
+├── .streamlit/
+│   └── config.toml
+├── sample_data/
+│   └── sales.csv
+├── scripts/
+│   ├── manual_ai_analysis.py
+│   └── manual_gemini_check.py
 ├── src/
-
+│   ├── __init__.py
 │   ├── profiler.py
-
-│   ├── sql\_engine.py
-
-│   ├── ai\_engine.py
-
-│   ├── answer\_verifier.py
-
-│   ├── data\_generator.py
-
-│   └── schemas.py
-
-├── tests/
-
-│   ├── test\_sql\_engine.py
-
-│   ├── test\_answer\_verifier.py
-
-│   ├── test\_data\_generator.py
-
-│   └── test\_schemas.py
-
-└── scripts/
-
+│   ├── sql_engine.py
+│   ├── ai_engine.py
+│   ├── answer_verifier.py
+│   ├── data_generator.py
+│   ├── schemas.py
+│   └── report_builder.py
+└── tests/
+    ├── test_ai_engine.py
+    ├── test_answer_verifier.py
+    ├── test_data_generator.py
+    ├── test_profiler.py
+    ├── test_report_builder.py
+    ├── test_schemas.py
+    └── test_sql_engine.py
 ```
 
+---
 
+## Local Installation & Usage
 
-\*The structure above is representative; update it if your actual repository differs.\*
-
-
-
-\## Installation
-
-
-
-\### 1. Clone the repository
-
-
+### 1. Clone the repository
 
 ```bash
-
 git clone https://github.com/rohanjha0ae-glitch/DataPilotAI.git
-
 cd DataPilotAI
-
 ```
 
-
-
-\### 2. Create a virtual environment
-
-
+### 2. Create and activate a virtual environment
 
 ```bash
-
 python -m venv .venv
-
 ```
 
-
-
-Activate it on Windows PowerShell:
-
-
+Windows PowerShell:
 
 ```powershell
-
-.\\.venv\\Scripts\\Activate.ps1
-
+.\.venv\Scripts\Activate.ps1
 ```
 
-
-
-\### 3. Install dependencies
-
-
+### 3. Install dependencies
 
 ```bash
-
 pip install -r requirements.txt
-
 ```
 
+### 4. Configure environment variables
 
-
-\### 4. Configure the Gemini API
-
-
-
-Create a `.env` file in the project root:
-
-
+Copy `.env.example` to `.env` and add your Gemini API key:
 
 ```env
-
-GEMINI\_API\_KEY=your\_gemini\_api\_key
-
-GEMINI\_MODEL=gemini-3.5-flash-lite
-
+GEMINI_API_KEY=your_gemini_api_key_here
+GEMINI_MODEL=gemini-3.5-flash-lite
 ```
 
+> Never commit `.env` or `.streamlit/secrets.toml` to GitHub. Both are excluded in `.gitignore`.
 
-
-Never commit your `.env` file or expose your API key.
-
-
-
-\### 5. Run the application
-
-
+### 5. Run the dashboard
 
 ```bash
-
 streamlit run app.py
-
 ```
 
+---
 
+## Running Tests
 
-\## Running Tests
-
-
-
-Run the automated test suite:
-
-
+Run the automated test suite (`51` unit and edge-case tests):
 
 ```bash
-
-python -m pytest -v
-
+pytest -v
 ```
 
+---
 
+## Deploying to Streamlit Community Cloud
 
-\## Answer Verification
+1. Push your latest `main` branch to GitHub (verify `.env` is untracked).
+2. Go to [share.streamlit.io](https://share.streamlit.io) and connect `rohanjha0ae-glitch/DataPilotAI` with main file `app.py`.
+3. Under **App settings -> Secrets**, add:
 
+```toml
+GEMINI_API_KEY = "your_gemini_api_key_here"
+GEMINI_MODEL = "gemini-3.5-flash-lite"
+```
 
+4. Deploy — `src/ai_engine.py` automatically falls back to `st.secrets` when `.env` is not present.
 
-Generated answers are assigned one of three statuses:
+---
 
+## Answer Verification & Limitations
 
+Every generated training example (and natural-language AI query in the dashboard) is assigned one of three conservative verification statuses by `src/answer_verifier.py`:
 
-\- \*\*Verified:\*\* The checked claim matches the available dataset evidence.
+- **Verified:** Checked numeric claims match independently calculated DataFrame statistics.
+- **Unsupported:** Checked numeric claims conflict with actual DataFrame statistics.
+- **Needs Review:** Qualitative recommendations or multi-part claims outside rule-based numeric checks.
 
-\- \*\*Unsupported:\*\* The checked claim conflicts with the dataset evidence.
+**Current Limitations:**
+- AI analysis and training-data generation require a valid Gemini API key and available quota.
+- Only the first 5 sample rows plus verified summary statistics are sent to Gemini to keep prompts bounded.
+- Rule-based verification covers numeric dataset statistics and is not a full semantic fact-checker.
 
-\- \*\*Needs Review:\*\* The claim cannot be reliably verified using the current checks.
+---
 
+## Screenshots & Demo
 
+> Add screenshots (`docs/screenshots/`) and a short demo GIF/video link here after deploying your live Streamlit app.
 
-Verification is rule-based and currently supports selected dataset statistics. It is not a complete semantic fact-checker.
+---
 
+## Author
 
+**Rohan Kumar Jha**  
+B.Tech – Artificial Intelligence and Robotics  
+Madhav Institute of Technology & Science (MITS)
 
-\## Current Limitations
-
-
-
-\- AI features require a valid Gemini API key and available API quota.
-
-\- Answer verification covers selected statistics and does not guarantee the correctness of every natural-language claim.
-
-\- Dataset context supplied to the AI is limited; sample rows should not be treated as the complete dataset.
-
-\- SQL execution is intended for controlled dataset exploration, not as a complete security boundary for arbitrary untrusted queries.
-
-
-
-\## Future Improvements
-
-
-
-\- Expand semantic answer verification.
-
-\- Add more advanced data-quality checks.
-
-\- Improve dataset visualizations.
-
-\- Add downloadable data-quality reports.
-
-\- Deploy a public demo.
-
-\- Add support for additional AI providers.
-
-
-
-\## Author
-
-
-
-\*\*Rohan Kumar Jha\*\*
-
-
-
-B.Tech – Artificial Intelligence and Robotics
-
-
-
-Madhav Institute of Technology \& Science (MITS)
-
-
-
-\- GitHub: https://github.com/rohanjha0ae-glitch
-
-\- LinkedIn: https://www.linkedin.com/in/rohan-kumar-jha-in20/
-
-
-
-\---
-
-
-
-\*Built as a practical project exploring AI-assisted data analysis, data quality, and structured training data generation.\*
+- GitHub: https://github.com/rohanjha0ae-glitch
+- LinkedIn: https://www.linkedin.com/in/rohan-kumar-jha-in20/

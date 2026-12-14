@@ -1,13 +1,9 @@
-
 import pandas as pd
 
 from src.answer_verifier import verify_generated_answer
 
 
 def test_correct_multi_column_unique_counts_are_verified():
-    import pandas as pd
-    from src.answer_verifier import verify_generated_answer
-
     df = pd.DataFrame({
         "order_id": [1, 2, 3],
         "product": ["A", "B", "A"]
@@ -23,9 +19,6 @@ def test_correct_multi_column_unique_counts_are_verified():
 
 
 def test_incorrect_multi_column_unique_counts_are_unsupported():
-    import pandas as pd
-    from src.answer_verifier import verify_generated_answer
-
     df = pd.DataFrame({
         "order_id": [1, 2, 3],
         "product": ["A", "B", "A"]
@@ -38,6 +31,7 @@ def test_incorrect_multi_column_unique_counts_are_unsupported():
     )
 
     assert result["status"] == "unsupported"
+
 
 def test_correct_row_count_is_verified():
     df = pd.DataFrame({"name": ["A", "B", "C"]})
@@ -86,3 +80,26 @@ def test_empty_dataset_needs_review():
 
     assert result["status"] == "needs_review"
 
+
+def test_column_word_boundary_prevents_false_substring_match():
+    df = pd.DataFrame({"id": [1, 2], "status": ["valid", "invalid"]})
+
+    result = verify_generated_answer(
+        question="How many unique values are in valid records?",
+        answer="id has 2 unique values.",
+        df=df,
+    )
+
+    assert result["status"] == "needs_review"
+
+
+def test_multi_stat_question_matches_question_order():
+    df = pd.DataFrame({"product": ["Laptop", "Mouse", None]})
+
+    result = verify_generated_answer(
+        question="How many rows and missing cells are in the dataset?",
+        answer="There are 3 rows and 1 missing cell.",
+        df=df,
+    )
+
+    assert result["status"] == "verified"

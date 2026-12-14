@@ -60,3 +60,45 @@ def test_empty_training_dataset():
 
     with pytest.raises(ValidationError):
         TrainingDataset(examples=[])
+
+
+def test_forbids_extra_fields_on_example_and_dataset():
+    with pytest.raises(ValidationError):
+        TrainingExample(
+            question="How many rows exist?",
+            answer="The dataset has 20 rows.",
+            category="data_summary",
+            difficulty="beginner",
+            unexpected_field="nope",
+        )
+
+    with pytest.raises(ValidationError):
+        TrainingDataset(
+            examples=[
+                TrainingExample(
+                    question="How many rows exist?",
+                    answer="The dataset has 20 rows.",
+                    category="data_summary",
+                    difficulty="beginner",
+                )
+            ],
+            extra_meta="nope",
+        )
+
+
+def test_rejects_short_question_or_invalid_difficulty():
+    with pytest.raises(ValidationError):
+        TrainingExample(
+            question="Hi?",
+            answer="Too short question.",
+            category="data_summary",
+            difficulty="beginner",
+        )
+
+    with pytest.raises(ValidationError):
+        TrainingExample(
+            question="How many rows exist?",
+            answer="20 rows.",
+            category="data_summary",
+            difficulty="expert",
+        )

@@ -135,7 +135,10 @@ def verify_generated_answer(
         else:
             columns = [
                 column for column in df.columns
-                if str(column).lower() in q
+                if re.search(
+                    rf"(?<!\w){re.escape(str(column).lower())}(?!\w)",
+                    q,
+                )
             ]
 
         if not columns:
@@ -178,23 +181,34 @@ def verify_generated_answer(
             "Each requested column's unique count was checked independently against the DataFrame."
         )
 
-    if "duplicate" in q:
-        checks.append(
-            (int(df.duplicated().sum()), "duplicate row count")
+    indexed_checks = []
+
+    if match := re.search(r"duplicate", q):
+        indexed_checks.append(
+            (match.start(), int(df.duplicated().sum()), "duplicate row count")
         )
 
-    if "missing" in q:
-        checks.append(
-            (int(df.isnull().sum().sum()), "total missing cells")
+    if match := re.search(r"missing", q):
+        indexed_checks.append(
+            (match.start(), int(df.isnull().sum().sum()), "total missing cells")
         )
 
-    if "row" in q or "record" in q:
-        checks.append((len(df), "total row count"))
+    if match := re.search(r"(?:row|record)", q):
+        indexed_checks.append(
+            (match.start(), len(df), "total row count")
+        )
 
-    if "column" in q and any(
+    if (match := re.search(r"column", q)) and any(
         word in q for word in ["how many", "number", "total"]
     ):
-        checks.append((len(df.columns), "total column count"))
+        indexed_checks.append(
+            (match.start(), len(df.columns), "total column count")
+        )
+
+    checks = [
+        (value, description)
+        for _, value, description in sorted(indexed_checks, key=lambda item: item[0])
+    ]
 
     if not checks:
         return result(

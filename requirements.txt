@@ -1,7 +1,8 @@
 streamlit
-pandas
-duckdb
+altair #what to plot rather than how to 
+pandas #handle the csv files, cleaning and basic statistics
+duckdb #SQL query engine, used to perform sql queries on the dataset
 google-genai
-pydantic
-python-dotenv
-pytest
+pydantic #Data Validation 
+python-dotenv #Manage environment variables 
+pytest #Testing
